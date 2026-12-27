@@ -335,8 +335,8 @@ let caminhoCatalogo={editora:'',personagem:'',historia:'',volume:''};
 function mostrar(){
  extras();
  const q=$('busca').value.trim().toLowerCase();
- const baseVis=itens.filter(l=>(!col||colDe(l.col)===col)&&(!tema||temaDe(l.cat)===tema)&&(!heroi||heroiDe(l,tema)===heroi)&&(!$('fst').value||l.st===$('fst').value));
- const vis=baseVis.filter(l=>passa(l,chave(l),q)).sort((a,b)=>$('ord').value==='novo'?String(b.id).localeCompare(String(a.id)):a.nome.localeCompare(b.nome,'pt-BR',{numeric:true}));
+ const baseVis=itens.filter(l=>(!col||colDe(l.col)===col)&&(!$('fst').value||l.st===$('fst').value));
+ const vis=baseVis.filter(l=>passa(l,chave(l),q));
  const lista=$('lista');lista.replaceChildren();
  const remotos=vis.filter(l=>l.remoto);
  const locais=vis.filter(l=>!l.remoto);
@@ -345,46 +345,46 @@ function mostrar(){
   const b=el('button','📁 '+titulo,li);b.className='pasta-abrir';b.onclick=acao;
   if(sub)el('small',sub,li);
  };
+ const agrupar=(arr,fn)=>{const m=new Map();for(const l of arr){const k=fn(l)||'Outros';if(!m.has(k))m.set(k,[]);m.get(k).push(l)}return m};
  const voltar=()=>{
   if(caminhoCatalogo.volume)caminhoCatalogo.volume='';
   else if(caminhoCatalogo.historia)caminhoCatalogo.historia='';
   else if(caminhoCatalogo.personagem)caminhoCatalogo.personagem='';
-  else caminhoCatalogo.editora='';
   mostrar();
  };
- if(remotos.length){
-  const caminho=[caminhoCatalogo.editora,caminhoCatalogo.personagem,caminhoCatalogo.historia,caminhoCatalogo.volume].filter(Boolean).join(' › ');
-  if(caminho){const b=el('button','← Voltar',lista);b.onclick=voltar;el('p',caminho,lista)}
-  let grupo=remotos;
-  if(caminhoCatalogo.editora)grupo=grupo.filter(l=>l.editora===caminhoCatalogo.editora);
+ if(!tema){
+  $('tDisp').textContent='Novidades que chegaram';
+  const novidades=[...remotos].sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''))).slice(0,10);
+  for(const l of novidades)cartaoQuadrinho(l,lista);
+  for(const l of locais)cartaoQuadrinho(l,lista);
+  if(!novidades.length&&!locais.length)el('p',itens.length?'Nenhum quadrinho encontrado.':'A estante está vazia.',lista);
+ }else{
+  $('tDisp').textContent=tema;
+  let grupo=remotos.filter(l=>l.cat===tema);
   if(caminhoCatalogo.personagem)grupo=grupo.filter(l=>l.heroi===caminhoCatalogo.personagem);
   if(caminhoCatalogo.historia)grupo=grupo.filter(l=>l.historia===caminhoCatalogo.historia);
   if(caminhoCatalogo.volume)grupo=grupo.filter(l=>(l.volume||'Edição única')===caminhoCatalogo.volume);
-  const agrupar=(arr,fn)=>{const m=new Map();for(const l of arr){const k=fn(l)||'Outros';if(!m.has(k))m.set(k,[]);m.get(k).push(l)}return m};
-  if(!caminhoCatalogo.editora){
-   el('h2','Editoras',lista);
-   for(const [nome,g] of agrupar(grupo,l=>l.editora)){pasta(nome,g.length+' personagem(ns)',()=>{caminhoCatalogo.editora=nome;mostrar()})}
-  }else if(!caminhoCatalogo.personagem){
-   el('h2',caminhoCatalogo.editora,lista);
-   for(const [nome,g] of agrupar(grupo,l=>l.heroi)){pasta(nome,g.length+' história(s)',()=>{caminhoCatalogo.personagem=nome;mostrar()})}
+  if(caminhoCatalogo.personagem||caminhoCatalogo.historia||caminhoCatalogo.volume){
+   const b=el('button','← Voltar',lista);b.onclick=voltar;
+   const caminho=[tema,caminhoCatalogo.personagem,caminhoCatalogo.historia,caminhoCatalogo.volume].filter(Boolean).join(' › ');
+   el('p',caminho,lista);
+  }
+  if(!caminhoCatalogo.personagem){
+   for(const [nome,g] of agrupar(grupo,l=>l.heroi))pasta(nome,g.length+' história(s)',()=>{caminhoCatalogo.personagem=nome;mostrar()});
   }else if(!caminhoCatalogo.historia){
-   el('h2',caminhoCatalogo.personagem,lista);
-   for(const [nome,g] of agrupar(grupo,l=>l.historia)){pasta(nome,g.length+' volume(s)/edição(ões)',()=>{caminhoCatalogo.historia=nome;mostrar()})}
+   for(const [nome,g] of agrupar(grupo,l=>l.historia))pasta(nome,g.length+' volume(s)',()=>{caminhoCatalogo.historia=nome;mostrar()});
   }else if(!caminhoCatalogo.volume){
-   el('h2',caminhoCatalogo.historia,lista);
-   for(const [nome,g] of agrupar(grupo,l=>l.volume||'Edição única')){pasta(nome,g.length+' arquivo(s)',()=>{caminhoCatalogo.volume=nome;mostrar()})}
+   for(const [nome,g] of agrupar(grupo,l=>l.volume||'Edição única'))pasta(nome,g.length+' arquivo(s)',()=>{caminhoCatalogo.volume=nome;mostrar()});
   }else{
-   el('h2',caminhoCatalogo.volume,lista);
    for(const l of grupo)cartaoQuadrinho(l,lista);
   }
+  if(!grupo.length)el('p','Ainda não há quadrinhos publicados nesta categoria.',lista);
  }
- for(const l of locais)cartaoQuadrinho(l,lista);
- if(!vis.length)el('p',itens.length?'Nenhum quadrinho com esses filtros.':'A estante está vazia. Adicione seus primeiros quadrinhos.',lista);
 }
 async function carregarCatalogo(){
  try{
   const dados=await window.gibitecaCatalog.list();
-  itens=itens.filter(l=>!l.remoto).concat(dados.map(x=>({id:x.id,nome:x.nome,formato:x.formato,arquivo:x.arquivo,remoto:true,cat:x.categoria||'Outros',heroi:x.personagem||'',historia:x.historia||'',volume:x.volume||'',editora:x.editora||'',st:'Para ler',p:1})));
+  itens=itens.filter(l=>!l.remoto).concat(dados.map(x=>({id:x.id,nome:x.nome,formato:x.formato,arquivo:x.arquivo,created_at:x.created_at,remoto:true,cat:/dc/i.test(x.editora||'')?'DC comics':/marvel/i.test(x.editora||'')?'Marvel comics':(x.categoria==='Super-heróis'?'Outros':x.categoria||'Outros'),heroi:x.personagem||'',historia:x.historia||'',volume:x.volume||'',editora:x.editora||'',st:'Para ler',p:1})));
   mostrar();
  }catch(e){console.warn('Catálogo compartilhado indisponível:',e);aviso('Não foi possível carregar o catálogo compartilhado. '+(e.message||''));}
 }
@@ -721,7 +721,7 @@ function recolher(li,b,fica,id){
 }
 function posExtras(v){$('favs').hidden=$('ativ').hidden=v!=='perfil';const e=$('extras');e.hidden=!!v&&v!=='perfil';if(v==='perfil')$('leitores').before(e)}
 function abrirCol(c){
- col=c;tema=heroi='';arrumar();abasHerois();$('titulo').textContent=c;$('extras').hidden=true;
+ caminhoCatalogo={editora:'',personagem:'',historia:'',volume:''};col=c;tema=heroi='';arrumar();abasHerois();$('titulo').textContent=c;$('extras').hidden=true;
  for(const x of document.querySelectorAll('nav button'))x.setAttribute('aria-pressed',false);
  mostrar();feed();scrollTo(0,0);
 }
@@ -771,7 +771,7 @@ const temas=['DC comics','Marvel comics','Outros'],temaDe=c=>temas.includes(c)?c
  const b=el('button',nome,document.querySelector('nav'));b.setAttribute('aria-pressed',i===0);
  b.onclick=()=>{
   for(const x of b.parentNode.children)x.setAttribute('aria-pressed',x===b);
-  $('titulo').textContent=nome;$('perfil').hidden=v!=='perfil';$('ajuda').hidden=v!=='ajuda';$('estante').hidden=v==='perfil'||v==='ajuda';
+  $('titulo').textContent=nome;caminhoCatalogo={editora:'',personagem:'',historia:'',volume:''};$('perfil').hidden=v!=='perfil';$('ajuda').hidden=v!=='ajuda';$('estante').hidden=v==='perfil'||v==='ajuda';
   tema=temas.includes(v)?v:'';heroi='';col='';abasHerois();posExtras(v);arrumar();feed();mostrar();scrollTo(0,0);
  };
 });
