@@ -153,6 +153,10 @@ button:hover,.add:hover{filter:brightness(.985);box-shadow:0 4px 12px #87536e18}
 .cartao-perfil>p{max-width:620px;margin:8px auto 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .cartao-perfil>.bio-vazia{opacity:.7;font-style:italic}
 .profile-help{color:var(--mute);font-size:12px}
+/* Pastas automáticas de histórias */
+.pasta-card{display:flex;flex-direction:column;gap:8px;min-height:140px;background:linear-gradient(145deg,#fff,#fff4fa)!important;border:1px solid #e9cddd!important;border-radius:18px!important;padding:14px!important;box-shadow:0 6px 18px #86536f12!important}
+.pasta-card .pasta-abrir{width:100%;text-align:left;font-size:16px;font-weight:800;color:#9f4d78;background:#f8e6ef;border:1px solid #efd5e2;padding:12px 14px;border-radius:13px}
+.pasta-card small{color:#96758c}.pasta-card p{font-size:12px;margin:0}
 </style>
 </head>
 <body>
@@ -300,33 +304,55 @@ const gravar=l=>salvar(l).catch(()=>aviso('Não foi possível salvar. O armazena
 function el(tag,texto,pai){const e=document.createElement(tag);e.textContent=texto;pai.append(e);return e}
 function mostrar(){
  extras();
- const q=$('busca').value.toLowerCase();
- const vis=itens.filter(l=>passa(l,chave(l),q)&&(!col||colDe(l.col)===col)&&(!tema||temaDe(l.cat)===tema)&&(!heroi||heroiDe(l,tema)===heroi)&&(!$('fst').value||l.st===$('fst').value)).sort((a,b)=>$('ord').value==='novo'?b.id.localeCompare(a.id):a.nome.localeCompare(b.nome,'pt-BR',{numeric:true}));
- $('lista').replaceChildren();
- if(!vis.length)el('p',itens.length?'Nenhum quadrinho com esses filtros.':'A estante está vazia. Adicione seus primeiros quadrinhos.',$('lista'));
- for(const l of vis){
-  const li=el('li','',$('lista'));
-  capaEl(l.nome,l.capa,li,()=>abrir(l));gerarCapa(l);
-  favorito(li,chave(l),l.nome);el('b',l.nome,li);
-  tags(temaDe(l.cat),heroiDe(l,temaDe(l.cat)),li);if(l.p>1)el('small','Parou na página '+l.p,li);
-  const b=el('div','',li);b.className='bar';
-  el('button','Ler',b).onclick=()=>abrir(l);
-  const s=el('select','',b);s.setAttribute('aria-label','Situação');
-  ['Para ler','Lendo','Lido'].forEach(v=>s.add(new Option(v,v)));s.value=l.st;
-  s.onchange=()=>{l.st=s.value;gravar(l);mostrar()};
-  const c=el('select','',b);c.setAttribute('aria-label','Tópico');
-  temas.forEach(t=>c.add(new Option(t,t)));c.value=temaDe(l.cat);
-  c.onchange=()=>{l.cat=c.value;gravar(l);mostrar()};
-  seletorLista('m:'+l.id,l.nome,b);
-  seletorHeroi(l,temaDe(l.cat),b,v=>{l.heroi=v;gravar(l);mostrar()});
-  seletorCol(l.col,b,v=>{l.col=v;gravar(l);mostrar();feed()});
-  const x=el('button','Remover',b);
-  x.onclick=async()=>{
-   if(x.textContent==='Remover')return x.textContent='Confirmar remoção';
-   await salvar(l,true);itens=itens.filter(i=>i!==l);mostrar();
-  };
-  recolher(li,b,1,l.id);
+ const q=$('busca').value.trim().toLowerCase();
+ const baseVis=itens.filter(l=>(!col||colDe(l.col)===col)&&(!tema||temaDe(l.cat)===tema)&&(!heroi||heroiDe(l,tema)===heroi)&&(!$('fst').value||l.st===$('fst').value));
+ const vis=baseVis.filter(l=>passa(l,chave(l),q)).sort((a,b)=>$('ord').value==='novo'?b.id.localeCompare(a.id):a.nome.localeCompare(b.nome,'pt-BR',{numeric:true}));
+ const lista=$('lista');lista.replaceChildren();
+ const chavePasta=l=>[temaDe(l.cat),heroiDe(l,temaDe(l.cat)),l.historia||''].join('::');
+ if(pastaAberta){
+  const grupo=baseVis.filter(l=>chavePasta(l)===pastaAberta).sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR',{numeric:true}));
+  const voltar=el('button','← Todas as pastas',lista);voltar.onclick=()=>{pastaAberta='';mostrar()};
+  const amostra=grupo[0];
+  if(amostra)el('h2',amostra.historia,lista);
+  el('p',grupo.length+' capítulo(s) nesta pasta',lista);
+  if(!grupo.length){pastaAberta='';mostrar();return}
+  for(const l of grupo)cartaoQuadrinho(l,lista);
+  return;
  }
+ const grupos=new Map();
+ for(const l of vis){const k=chavePasta(l);if(l.historia){if(!grupos.has(k))grupos.set(k,[]);grupos.get(k).push(l)}}
+ const emPastas=new Set();
+ for(const [k,grupo] of grupos){
+  if(grupo.length<2)continue;
+  grupo.forEach(l=>emPastas.add(l));
+  const li=el('li','',lista);li.className='pasta-card';
+  const botao=el('button','📁 '+grupo[0].historia,li);botao.className='pasta-abrir';botao.onclick=()=>{pastaAberta=k;mostrar()};
+  el('small',temaDe(grupo[0].cat)+' › '+(heroiDe(grupo[0],temaDe(grupo[0].cat))||'Outros')+' · '+grupo.length+' capítulos',li);
+  const nomes=grupo.slice().sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR',{numeric:true})).slice(0,4).map(l=>l.nome);
+  el('p',nomes.join(' · ')+(grupo.length>4?' …':''),li);
+ }
+ for(const l of vis)if(!emPastas.has(l))cartaoQuadrinho(l,lista);
+ if(!vis.length)el('p',itens.length?'Nenhum quadrinho com esses filtros.':'A estante está vazia. Adicione seus primeiros quadrinhos.',lista);
+}
+function cartaoQuadrinho(l,lista){
+ const li=el('li','',lista);
+ capaEl(l.nome,l.capa,li,()=>abrir(l));gerarCapa(l);
+ favorito(li,chave(l),l.nome);el('b',l.nome,li);
+ tags(temaDe(l.cat),heroiDe(l,temaDe(l.cat)),li);if(l.p>1)el('small','Parou na página '+l.p,li);
+ const b=el('div','',li);b.className='bar';
+ el('button','Ler',b).onclick=()=>abrir(l);
+ const s=el('select','',b);s.setAttribute('aria-label','Situação');
+ ['Para ler','Lendo','Lido'].forEach(v=>s.add(new Option(v,v)));s.value=l.st;
+ s.onchange=()=>{l.st=s.value;gravar(l);mostrar()};
+ const c=el('select','',b);c.setAttribute('aria-label','Tópico');
+ temas.forEach(t=>c.add(new Option(t,t)));c.value=temaDe(l.cat);
+ c.onchange=()=>{l.cat=c.value;gravar(l);mostrar()};
+ seletorLista('m:'+l.id,l.nome,b);
+ seletorHeroi(l,temaDe(l.cat),b,v=>{l.heroi=v;l.historia=extrairHistoria(l.nome,v);gravar(l);mostrar()});
+ seletorCol(l.col,b,v=>{l.col=v;gravar(l);mostrar();feed()});
+ const x=el('button','Remover',b);
+ x.onclick=async()=>{if(x.textContent==='Remover')return x.textContent='Confirmar remoção';await salvar(l,true);itens=itens.filter(i=>i!==l);mostrar()};
+ recolher(li,b,1,l.id);
 }
 $('arq').onchange=async e=>{
  aviso('');
@@ -542,9 +568,10 @@ function seletorLista(k,nome,pai){
 }
 function arrumar(){}
 const abertos=new Set();
+let pastaAberta='';
 let soFav=false;
 const ehFav=k=>(local.favs||[]).some(x=>x.k===k);
-const passa=(x,k,q)=>simples(x.nome).includes(simples(q))&&(!soFav||ehFav(k));
+const passa=(x,k,q)=>(!q||simples(x.nome).includes(simples(q))||simples(x.historia||'').includes(simples(q)))&&(!soFav||ehFav(k));
 function favorito(li,k,nome){
  const b=el('button',ehFav(k)?'♥':'♡',li);b.className='fav';b.setAttribute('aria-label','Favoritar');b.setAttribute('aria-pressed',ehFav(k));
  b.onclick=()=>{if(!eu){abrirLogin();return}local.favs=ehFav(k)?local.favs.filter(x=>x.k!==k):[...local.favs||[],{k,nome}];guardar();feed();mostrar()};
@@ -570,11 +597,34 @@ const acha=(nome,lista)=>{const n=palavra(nome);return [...lista].sort((a,b)=>eq
 const heroiDe=(x,t)=>{const lista=herois[t]||[];
  if(x.heroi!==undefined)return lista.includes(x.heroi)?x.heroi:'';
  return acha(x.nome,lista)};
-function etiquetar(l){
+function extrairHistoria(nome,heroi){
+ let n=String(nome||'');
+ if(heroi){
+  const aliases=[heroi,...outrosNomes[heroi]||[]].sort((a,b)=>b.length-a.length);
+  for(const a of aliases){
+   const re=new RegExp(a.replace(/[.*+?^${}()|[\]\\]/g,'\\function etiquetar(l){
  const h=acha(l.nome,Object.values(herois).flat());
  if(h){l.cat=temas.find(t=>herois[t]?.includes(h));l.heroi=h;return true}
  const m=simples(l.nome).match(/\b(dc|marvel)\b/);if(m){l.cat=m[1]==='dc'?temas[0]:temas[1];return true}
  return false;
+}'),'i');
+   if(re.test(n)){n=n.replace(re,' ');break}
+  }
+ }
+ n=n.replace(/\b(?:cap[ií]tulo|cap|chapter|parte|part|edi[cç][aã]o|issue|vol(?:ume)?)\s*[-#.:º°]*\s*\d+[a-z]?\b/gi,' ');
+ n=n.replace(/(?:^|\s)[#№]\s*\d+[a-z]?\b/gi,' ');
+ n=n.replace(/\s*[-–—|:]+\s*/g,' ').replace(/[()[\]]/g,' ').replace(/\s+/g,' ').trim();
+ return n;
+}
+function etiquetar(l){
+ const h=acha(l.nome,Object.values(herois).flat());
+ if(h){l.cat=temas.find(t=>herois[t]?.includes(h));l.heroi=h}
+ else{
+  const m=simples(l.nome).match(/\b(dc|marvel)\b/);
+  if(m)l.cat=m[1]==='dc'?temas[0]:temas[1];
+ }
+ l.historia=extrairHistoria(l.nome,l.heroi||'');
+ return !!(h||l.cat);
 }
 function tags(t,h,pai){const d=el('div','',pai);d.className='tags';el('span',t,d);if(h)el('span',h,d)}
 function seletorHeroi(x,t,pai,mudar){if(!herois[t])return;const c=el('select','',pai);c.setAttribute('aria-label','Herói');c.add(new Option('Sem herói',''));herois[t].forEach(h=>c.add(new Option(h,h)));c.value=heroiDe(x,t);c.onchange=()=>mudar(c.value)}
@@ -714,7 +764,7 @@ try{
  const r=indexedDB.open('estante',1);
  r.onupgradeneeded=()=>r.result.createObjectStore('pdfs',{keyPath:'id'});
  r.onerror=semSalvar;
- r.onsuccess=()=>{db=r.result;const g=db.transaction('pdfs').objectStore('pdfs').getAll();g.onsuccess=()=>{itens=g.result;for(const l of itens)if(l.heroi===undefined&&etiquetar(l))gravar(l);mostrar()}};
+ r.onsuccess=()=>{db=r.result;const g=db.transaction('pdfs').objectStore('pdfs').getAll();g.onsuccess=()=>{itens=g.result;for(const l of itens)if(l.historia===undefined){etiquetar(l);gravar(l)}mostrar()}};
 }catch{semSalvar()}
 </script>
 </body>
