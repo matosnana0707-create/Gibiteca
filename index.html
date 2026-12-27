@@ -170,13 +170,12 @@ button:hover,.add:hover{filter:brightness(.985);box-shadow:0 4px 12px #87536e18}
 <h2 id="tDisp">Quadrinhos disponíveis</h2>
 <label class="add">Adicionar quadrinhos<input id="arq" type="file" accept="application/pdf,.pdf,.cbz,.cbr,application/vnd.comicbook+zip,application/vnd.comicbook-rar" multiple hidden></label>
 <div id="adminUpload" hidden style="margin:14px 0;padding:14px;border:1px solid #efd6e5;border-radius:16px;background:#fff7fb">
- <h2 style="margin:0 0 8px">Publicar no catálogo compartilhado</h2>
- <p>Os arquivos publicados aqui ficam disponíveis para todos os visitantes.</p>
- <div class="bar"><input id="editoraHQ" placeholder="Editora (ex.: DC Comics)"><input id="personagemHQ" placeholder="Personagem (ex.: Batman)"></div>
- <div class="bar"><input id="historiaHQ" placeholder="História (ex.: Piada Mortal)"><input id="volumeHQ" placeholder="Volume (ex.: Volume 1)"></div>
- <div class="bar"><select id="categoriaHQ"><option>Super-heróis</option><option>Mangá</option><option>Graphic novel</option><option>Outros</option></select>
+ <h2 style="margin:0 0 8px">Adicionar ao catálogo compartilhado</h2>
+ <p>Selecione várias HQs. O site tentará reconhecer personagem, história e volume pelo nome de cada arquivo. Revise os campos antes de publicar.</p>
+ <div class="bar"><input id="editoraHQ" placeholder="Editora (ex.: DC Comics)"><select id="categoriaHQ"><option>Super-heróis</option><option>Mangá</option><option>Graphic novel</option><option>Outros</option></select></div>
  <label class="add">Selecionar arquivos<input id="arqPublico" type="file" accept=".pdf,.cbz,.cbr,application/pdf,application/vnd.comicbook+zip,application/vnd.comicbook-rar" multiple hidden></label>
- <button id="publicarHQ" type="button">Enviar para todos</button></div>
+ <div id="revisaoPublicacao" style="display:grid;gap:10px;margin-top:12px"></div>
+ <button id="publicarHQ" type="button" disabled>Publicar selecionados</button>
  <small id="statusPublicacao" role="status"></small>
 </div>
 <div class="bar">
@@ -389,25 +388,91 @@ async function carregarCatalogo(){
   mostrar();
  }catch(e){console.warn('Catálogo compartilhado indisponível:',e);aviso('Não foi possível carregar o catálogo compartilhado. '+(e.message||''));}
 }
+function interpretarNomeHQ(nome){
+ const semExt=nome.replace(/\.(pdf|cbz|cbr)$/i,'').replace(/\[[^\]]*\]|\([^)]*\)/g,' ').replace(/\s+/g,' ').trim();
+ let base=semExt,volume='';
+ const padroes=[
+  /(?:^|[\s._-])(?:volume|vol\.?|v)\s*#?\s*0*(\d+[a-z]?)\s*$/i,
+  /(?:^|[\s._-])#\s*0*(\d+[a-z]?)\s*$/i,
+  /(?:\s[-–—_]\s|\s)0*(\d{1,4}[a-z]?)$/
+ ];
+ for(const re of padroes){const m=base.match(re);if(m){volume=m[1];base=base.slice(0,m.index).trim().replace(/[\s._-]+$/,'');break}}
+ const partes=base.split(/\s*(?:\s[-–—]\s|\s[|]\s|\s_+\s)\s*/).map(x=>x.trim()).filter(Boolean);
+ let personagem='',historia='';
+ if(partes.length>=2){personagem=partes.shift();historia=partes.join(' - ')}
+ else{historia=base}
+ return {personagem,historia,volume};
+}
 function configurarPublicacao(){
- const area=$('adminUpload'),file=$('arqPublico'),botao=$('publicarHQ'),status=$('statusPublicacao');
+ const area=$('adminUpload'),file=$('arqPublico'),botao=$('publicarHQ'),status=$('statusPublicacao'),revisao=$('revisaoPublicacao');
+ let fila=[];
+ const campo=(rotulo,valor,aoMudar)=>{
+  const wrap=document.createElement('label');wrap.style.cssText='display:grid;gap:4px;min-width:0;font-size:12px;color:#86536f';
+  const nome=document.createElement('span');nome.textContent=rotulo;wrap.append(nome);
+  const input=document.createElement('input');input.value=valor||'';input.addEventListener('input',()=>aoMudar(input.value));wrap.append(input);return wrap;
+ };
+ function desenharFila(){
+  revisao.replaceChildren();
+  fila.forEach((item,i)=>{
+   const card=document.createElement('div');card.style.cssText='padding:12px;border:1px solid #ead3e0;border-radius:12px;background:white;display:grid;gap:8px';
+   const nome=document.createElement('strong');nome.textContent=(i+1)+'. '+item.file.name;card.append(nome);
+   const campos=document.createElement('div');campos.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px';
+   campos.append(campo('Personagem / herói',item.personagem,v=>item.personagem=v));
+   campos.append(campo('História',item.historia,v=>item.historia=v));
+   campos.append(campo('Volume',item.volume,v=>item.volume=v));
+   card.append(campos);
+   const remover=document.createElement('button');remover.type='button';remover.textContent='Remover arquivo';remover.onclick=()=>{fila.splice(i,1);desenharFila()};card.append(remover);
+   revisao.append(card);
+  });
+  botao.disabled=!fila.length;
+ }
  window.gibitecaCatalog.isAdmin().then(ok=>{area.hidden=!ok}).catch(()=>{area.hidden=true});
+ file.onchange=()=>{
+  fila=[...file.files].filter(f=>/\.(pdf|cbz|cbr)$/i.test(f.name)).map(file=>({...interpretarNomeHQ(file.name),file}));
+  desenharFila();
+  status.textContent=fila.length+' arquivo(s) pronto(s) para revisão. Confira principalmente os nomes com padrões diferentes.';
+ };
  botao.onclick=async()=>{
-  const files=[...file.files];if(!files.length){status.textContent='Selecione ao menos um arquivo.';return}
-  const meta={editora:$('editoraHQ').value.trim(),personagem:$('personagemHQ').value.trim(),historia:$('historiaHQ').value.trim(),volume:$('volumeHQ').value.trim(),categoria:$('categoriaHQ').value};
-  if(!meta.editora||!meta.personagem||!meta.historia){status.textContent='Preencha editora, personagem e história.';return}
-  botao.disabled=true;
+  if(!fila.length)return;
+  const editora=$('editoraHQ').value.trim(),categoria=$('categoriaHQ').value;
+  if(!editora){status.textContent='Informe a editora para este lote.';return}
+  if(fila.some(x=>!x.personagem.trim()||!x.historia.trim())){status.textContent='Preencha personagem e história em todos os arquivos antes de publicar.';return}
+  botao.disabled=true;file.disabled=true;
+  let enviados=0,erros=[];
   try{
-   for(let i=0;i<files.length;i++){status.textContent='Enviando '+(i+1)+' de '+files.length+': '+files[i].name;await window.gibitecaCatalog.upload(files[i],meta)}
-   status.textContent='Publicação concluída! Os quadrinhos já estão no catálogo compartilhado.';
-   file.value='';await carregarCatalogo();
-  }catch(e){status.textContent='Falha no envio: '+(e.message||'erro desconhecido')}
-  finally{botao.disabled=false}
+   for(let i=0;i<fila.length;i++){
+    const item=fila[i];
+    status.textContent='Enviando '+(i+1)+' de '+fila.length+': '+item.file.name;
+    try{
+     await window.gibitecaCatalog.upload(item.file,{editora,personagem:item.personagem.trim(),historia:item.historia.trim(),volume:item.volume.trim(),categoria});
+     enviados++;
+    }catch(e){erros.push(item.file.name+': '+(e.message||'falha no envio'))}
+   }
+   status.textContent=enviados+' de '+fila.length+' arquivo(s) publicados.'+(erros.length?' Falhas: '+erros.join(' | '):'');
+   if(enviados){fila=fila.filter(x=>erros.some(e=>e.startsWith(x.file.name+':')));desenharFila();await carregarCatalogo()}
+   if(!fila.length)file.value='';
+  }finally{botao.disabled=!fila.length;file.disabled=false}
  };
 }
 configurarPublicacao();
 function cartaoQuadrinho(l,lista){
  const li=el('li','',lista);
+ if(l.remoto){
+  capaEl(l.nome,l.capa,li,()=>abrir(l));gerarCapa(l);
+  favorito(li,chave(l),l.nome);el('b',l.nome,li);
+  const info=[l.editora,l.heroi,l.historia,l.volume].filter(Boolean).join(' › ');
+  if(info)el('small',info,li);
+  const a=el('div','',li);a.className='bar';
+  el('button','Ler',a).onclick=()=>abrir(l);
+  window.gibitecaCatalog.isAdmin().then(ok=>{
+   if(!ok)return;
+   const x=el('button','Remover do catálogo',a);
+   x.onclick=async()=>{if(x.dataset.confirm!=='yes'){x.dataset.confirm='yes';x.textContent='Confirmar remoção';return}
+    x.disabled=true;try{await window.gibitecaCatalog.remove(l);itens=itens.filter(i=>i.id!==l.id);mostrar()}catch(e){aviso('Não foi possível remover: '+(e.message||''));x.disabled=false}
+   };
+  });
+  return;
+ }
  capaEl(l.nome,l.capa,li,()=>abrir(l));gerarCapa(l);
  favorito(li,chave(l),l.nome);el('b',l.nome,li);
  tags(temaDe(l.cat),heroiDe(l,temaDe(l.cat)),li);if(l.p>1)el('small','Parou na página '+l.p,li);
