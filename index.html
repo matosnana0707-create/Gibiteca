@@ -270,21 +270,21 @@ window.claude={use:async n=>{await logado;return sb?{db,assets,user}[n]:null}};
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://xenova.github.io/unarchiver.js/dist/unarchiver.min.js" onerror="window.__archiveLibError=true"></script>
 <script>
-// Motor principal de arquivos: libarchive.js (WASM), com suporte documentado a ZIP e RAR4/RAR5.
-window.__ComicArchiveReady = (async()=>{
- if(location.protocol==='file:'){
-   throw new Error('Abra a Estante pelo endereço HTTPS do site. O leitor de arquivos compactados não funciona quando o HTML é aberto diretamente pelo computador.');
- }
- const mod=await import('https://cdn.jsdelivr.net/npm/libarchive.js@2.0.2/+esm');
- const Archive=mod.Archive||mod.default?.Archive;
- if(!Archive)throw new Error('A biblioteca de arquivos não disponibilizou a API Archive.');
- // O Worker do Cloudflare Pages disponibiliza o bundle oficial neste caminho
- // na mesma origem do site (exigência de segurança do navegador).
- Archive.init({workerUrl:new URL('/worker-bundle.js',location.origin).href});
- return Archive;
-})().catch(err=>{window.__ComicArchiveLoadError=err;throw err});
+// Motor RAR sob demanda: o worker é criado no próprio site e importa o bundle oficial.
+let motorRar,motorRarWorkerUrl;
+function carregarMotorRar(){
+ if(location.protocol==='file:')return Promise.reject(new Error('Abra a Estante pelo endereço HTTPS do site.'));
+ return motorRar||(motorRar=import('https://cdn.jsdelivr.net/npm/libarchive.js@2.0.2/+esm').then(mod=>{
+  const Archive=mod.Archive||mod.default?.Archive;
+  if(!Archive)throw new Error('A biblioteca RAR não disponibilizou a API Archive.');
+  motorRarWorkerUrl=URL.createObjectURL(new Blob(['import "https://cdn.jsdelivr.net/npm/libarchive.js@2.0.2/dist/worker-bundle.js";'],{type:'text/javascript'}));
+  Archive.init({workerUrl:motorRarWorkerUrl,getWorker:()=>new Worker(motorRarWorkerUrl,{type:'module'})});
+  return Archive;
+ }).catch(e=>{motorRar=null;throw e}));
+}
 </script>
 <script>
 const $=id=>document.getElementById(id);
@@ -355,49 +355,48 @@ function comPrazo(promise,ms,etapa){
   new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(etapa+' demorou mais do que o esperado.')),ms)})
  ]).finally(()=>clearTimeout(timer));
 }
+const ehPagina=n=>/\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(n)&&!/(^|\/)(__MACOSX\/|\._)/.test(n);
 async function abrirArquivoCompactado(file, formato){
  const falhas=[];
+ const inicio=new Uint8Array(await file.slice(0,8).arrayBuffer());
+ const ehZip=inicio[0]===0x50&&inicio[1]===0x4B;
+ if(ehZip){
+  if(!window.JSZip)throw new Error('O leitor de CBZ não carregou. Atualize a página.');
+  aviso('Lendo arquivo ZIP/CBZ…');
+  const zip=await comPrazo(JSZip.loadAsync(await file.arrayBuffer()),60000,'Leitura do arquivo ZIP');
+  const entries=Object.values(zip.files).filter(f=>!f.dir&&ehPagina(f.name)).map(f=>({name:f.name,is_file:true,read:()=>f.async('blob')}));
+  if(!entries.length)throw new Error('O arquivo foi reconhecido como ZIP, mas não contém páginas em imagem.');
+  if(entries.length>10000)throw new Error('O arquivo contém páginas demais para abrir no navegador.');
+  return {entries:entries.sort(ordenarPaginas),archive:zip,engine:'jszip',close(){}};
+ }
  const tentarLibarchive=async()=>{
-  if(!window.__ComicArchiveReady)throw new Error('O motor principal não foi inicializado.');
-  const Archive=await comPrazo(window.__ComicArchiveReady,10000,'Inicialização do leitor');
-  aviso('Preparando o arquivo '+formato.toUpperCase()+'…');
-  const archive=await comPrazo(Archive.open(file),12000,'Leitura do arquivo');
+  aviso('Preparando o leitor RAR…');
+  const Archive=await comPrazo(carregarMotorRar(),90000,'Carregamento do leitor RAR');
+  const archive=await comPrazo(Archive.open(file),90000,'Abertura do arquivo RAR');
+  const close=()=>{try{Promise.resolve(archive.close?.()).catch(()=>{})}catch{}};
   try{
-   aviso('Localizando as páginas…');
-   const arvore=await comPrazo(archive.getFilesObject(),12000,'Leitura da lista de páginas');
-   const entries=[];
-   function percorrer(no,prefixo=''){
-    if(!no||typeof no!=='object')return;
-    for(const [nome,valor] of Object.entries(no)){
-     const caminho=prefixo?prefixo+'/'+nome:nome;
-     if(valor&&typeof valor.extract==='function')entries.push({name:caminho,is_file:true,read:()=>valor.extract()});
-     else if(valor&&typeof valor==='object')percorrer(valor,caminho);
-    }
-   }
-   percorrer(arvore);
-   const imagens=entries.filter(x=>/\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(x.name)).sort(ordenarPaginas);
-   if(!imagens.length)throw new Error('O arquivo foi reconhecido, mas não encontrei páginas em imagem.');
-   if(imagens.length>10000)throw new Error('O arquivo contém páginas demais para abrir no navegador.');
-   return {entries:imagens,archive,engine:'libarchive',close(){try{archive.close?.()}catch{}}};
-  }catch(e){try{archive.close?.()}catch{};throw e}
+   if(typeof archive.hasEncryptedData==='function'&&await archive.hasEncryptedData())throw new Error('Este arquivo tem senha.');
+   const lista=await comPrazo(archive.getFilesArray(),90000,'Leitura da lista de páginas');
+   const entries=lista.map(x=>({name:(x.path||'')+(x.file?.name||''),is_file:true,read:()=>x.file.extract()})).filter(x=>ehPagina(x.name)).sort(ordenarPaginas);
+   if(!entries.length)throw new Error('O arquivo RAR foi reconhecido, mas não contém páginas em imagem.');
+   if(entries.length>10000)throw new Error('O arquivo contém páginas demais para abrir no navegador.');
+   return {entries,archive,engine:'libarchive',close};
+  }catch(e){close();throw e}
  };
  const tentarUnarchiver=async()=>{
   if(!window.Unarchiver)throw new Error('O leitor alternativo não foi carregado.');
-  aviso('Tentando outro leitor de arquivos…');
-  await comPrazo(Unarchiver.load([formato==='cbz'?'zip':'rar']),10000,'Carregamento do leitor alternativo');
-  const archive=await comPrazo(Unarchiver.open(file),15000,'Abertura pelo leitor alternativo');
-  const imagens=archive.entries.filter(x=>x.is_file&&/\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(x.name)).sort(ordenarPaginas);
-  if(!imagens.length){try{Unarchiver.close(archive)}catch{};throw new Error('O arquivo não contém páginas em imagem reconhecíveis.');}
-  if(imagens.length>10000){try{Unarchiver.close(archive)}catch{};throw new Error('O arquivo contém páginas demais para abrir no navegador.');}
-  return {entries:imagens,archive,engine:'unarchiver',close(){try{Unarchiver.close(archive)}catch{}}};
+  aviso('Tentando o leitor alternativo…');
+  await comPrazo(Unarchiver.load(['rar']),15000,'Carregamento do leitor alternativo');
+  const archive=await comPrazo(Unarchiver.open(file),30000,'Abertura pelo leitor alternativo');
+  const entries=archive.entries.filter(x=>x.is_file&&ehPagina(x.name)).sort(ordenarPaginas);
+  if(!entries.length){try{Unarchiver.close(archive)}catch{};throw new Error('O arquivo não contém páginas em imagem reconhecíveis.');}
+  if(entries.length>10000){try{Unarchiver.close(archive)}catch{};throw new Error('O arquivo contém páginas demais para abrir no navegador.');}
+  return {entries,archive,engine:'unarchiver',close(){try{Unarchiver.close(archive)}catch{}}};
  };
- // O libarchive.js 2.0.2 tem relatos públicos de Archive.open() que fica pendente.
- // Para CBR, testar primeiro o leitor alternativo e limitar o tempo de cada motor.
- const tentativas=formato==='cbr'?[tentarUnarchiver,tentarLibarchive]:[tentarLibarchive,tentarUnarchiver];
- for(const tentar of tentativas){
+ for(const tentar of [tentarLibarchive,tentarUnarchiver]){
   try{return await tentar()}catch(e){falhas.push(e?.message||'Falha ao abrir o arquivo.');}
  }
- throw new Error(falhas.join(' | ')+' — os leitores não conseguiram concluir a abertura. Verifique se o CBR/CBZ não está protegido por senha ou danificado.');
+ throw new Error(falhas.join(' | ')+' — verifique se o CBR não está protegido por senha ou danificado.');
 }
 async function abrir(l){
  limparArquivoAberto();doc=null;aviso('Abrindo…');
