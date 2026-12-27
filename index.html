@@ -601,14 +601,9 @@ function extrairHistoria(nome,heroi){
  let n=String(nome||'');
  if(heroi){
   const aliases=[heroi,...outrosNomes[heroi]||[]].sort((a,b)=>b.length-a.length);
-  for(const a of aliases){
-   const re=new RegExp(a.replace(/[.*+?^${}()|[\]\\]/g,'\\function etiquetar(l){
- const h=acha(l.nome,Object.values(herois).flat());
- if(h){l.cat=temas.find(t=>herois[t]?.includes(h));l.heroi=h;return true}
- const m=simples(l.nome).match(/\b(dc|marvel)\b/);if(m){l.cat=m[1]==='dc'?temas[0]:temas[1];return true}
- return false;
-}'),'i');
-   if(re.test(n)){n=n.replace(re,' ');break}
+  for(const alias of aliases){
+   const alvo=simples(alias),normal=simples(n),i=normal.indexOf(alvo);
+   if(i>=0){n=n.slice(0,i)+' '+n.slice(i+alias.length);break}
   }
  }
  n=n.replace(/\b(?:cap[ií]tulo|cap|chapter|parte|part|edi[cç][aã]o|issue|vol(?:ume)?)\s*[-#.:º°]*\s*\d+[a-z]?\b/gi,' ');
