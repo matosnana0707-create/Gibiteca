@@ -332,36 +332,54 @@ const salvar=(l,apagar)=>new Promise((ok,no)=>{
 });
 const gravar=l=>salvar(l).catch(()=>aviso('Não foi possível salvar. O armazenamento pode estar cheio.'));
 function el(tag,texto,pai){const e=document.createElement(tag);e.textContent=texto;pai.append(e);return e}
+let caminhoCatalogo={editora:'',personagem:'',historia:'',volume:''};
 function mostrar(){
  extras();
  const q=$('busca').value.trim().toLowerCase();
  const baseVis=itens.filter(l=>(!col||colDe(l.col)===col)&&(!tema||temaDe(l.cat)===tema)&&(!heroi||heroiDe(l,tema)===heroi)&&(!$('fst').value||l.st===$('fst').value));
- const vis=baseVis.filter(l=>passa(l,chave(l),q)).sort((a,b)=>$('ord').value==='novo'?b.id.localeCompare(a.id):a.nome.localeCompare(b.nome,'pt-BR',{numeric:true}));
+ const vis=baseVis.filter(l=>passa(l,chave(l),q)).sort((a,b)=>$('ord').value==='novo'?String(b.id).localeCompare(String(a.id)):a.nome.localeCompare(b.nome,'pt-BR',{numeric:true}));
  const lista=$('lista');lista.replaceChildren();
- const chavePasta=l=>[temaDe(l.cat),heroiDe(l,temaDe(l.cat)),l.historia||''].join('::');
- if(pastaAberta){
-  const grupo=baseVis.filter(l=>chavePasta(l)===pastaAberta).sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR',{numeric:true}));
-  const voltar=el('button','← Todas as pastas',lista);voltar.onclick=()=>{pastaAberta='';mostrar()};
-  const amostra=grupo[0];
-  if(amostra)el('h2',amostra.historia,lista);
-  el('p',grupo.length+' capítulo(s) nesta pasta',lista);
-  if(!grupo.length){pastaAberta='';mostrar();return}
-  for(const l of grupo)cartaoQuadrinho(l,lista);
-  return;
- }
- const grupos=new Map();
- for(const l of vis){const k=chavePasta(l);if(l.historia){if(!grupos.has(k))grupos.set(k,[]);grupos.get(k).push(l)}}
- const emPastas=new Set();
- for(const [k,grupo] of grupos){
-  if(grupo.length<2)continue;
-  grupo.forEach(l=>emPastas.add(l));
+ const remotos=vis.filter(l=>l.remoto);
+ const locais=vis.filter(l=>!l.remoto);
+ const pasta=(titulo,sub,acao)=>{
   const li=el('li','',lista);li.className='pasta-card';
-  const botao=el('button','📁 '+grupo[0].historia,li);botao.className='pasta-abrir';botao.onclick=()=>{pastaAberta=k;mostrar()};
-  el('small',temaDe(grupo[0].cat)+' › '+(heroiDe(grupo[0],temaDe(grupo[0].cat))||'Outros')+' · '+grupo.length+' capítulos',li);
-  const nomes=grupo.slice().sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR',{numeric:true})).slice(0,4).map(l=>l.nome);
-  el('p',nomes.join(' · ')+(grupo.length>4?' …':''),li);
+  const b=el('button','📁 '+titulo,li);b.className='pasta-abrir';b.onclick=acao;
+  if(sub)el('small',sub,li);
+ };
+ const voltar=()=>{
+  if(caminhoCatalogo.volume)caminhoCatalogo.volume='';
+  else if(caminhoCatalogo.historia)caminhoCatalogo.historia='';
+  else if(caminhoCatalogo.personagem)caminhoCatalogo.personagem='';
+  else caminhoCatalogo.editora='';
+  mostrar();
+ };
+ if(remotos.length){
+  const caminho=[caminhoCatalogo.editora,caminhoCatalogo.personagem,caminhoCatalogo.historia,caminhoCatalogo.volume].filter(Boolean).join(' › ');
+  if(caminho){const b=el('button','← Voltar',lista);b.onclick=voltar;el('p',caminho,lista)}
+  let grupo=remotos;
+  if(caminhoCatalogo.editora)grupo=grupo.filter(l=>l.editora===caminhoCatalogo.editora);
+  if(caminhoCatalogo.personagem)grupo=grupo.filter(l=>l.heroi===caminhoCatalogo.personagem);
+  if(caminhoCatalogo.historia)grupo=grupo.filter(l=>l.historia===caminhoCatalogo.historia);
+  if(caminhoCatalogo.volume)grupo=grupo.filter(l=>(l.volume||'Edição única')===caminhoCatalogo.volume);
+  const agrupar=(arr,fn)=>{const m=new Map();for(const l of arr){const k=fn(l)||'Outros';if(!m.has(k))m.set(k,[]);m.get(k).push(l)}return m};
+  if(!caminhoCatalogo.editora){
+   el('h2','Editoras',lista);
+   for(const [nome,g] of agrupar(grupo,l=>l.editora)){pasta(nome,g.length+' personagem(ns)',()=>{caminhoCatalogo.editora=nome;mostrar()})}
+  }else if(!caminhoCatalogo.personagem){
+   el('h2',caminhoCatalogo.editora,lista);
+   for(const [nome,g] of agrupar(grupo,l=>l.heroi)){pasta(nome,g.length+' história(s)',()=>{caminhoCatalogo.personagem=nome;mostrar()})}
+  }else if(!caminhoCatalogo.historia){
+   el('h2',caminhoCatalogo.personagem,lista);
+   for(const [nome,g] of agrupar(grupo,l=>l.historia)){pasta(nome,g.length+' volume(s)/edição(ões)',()=>{caminhoCatalogo.historia=nome;mostrar()})}
+  }else if(!caminhoCatalogo.volume){
+   el('h2',caminhoCatalogo.historia,lista);
+   for(const [nome,g] of agrupar(grupo,l=>l.volume||'Edição única')){pasta(nome,g.length+' arquivo(s)',()=>{caminhoCatalogo.volume=nome;mostrar()})}
+  }else{
+   el('h2',caminhoCatalogo.volume,lista);
+   for(const l of grupo)cartaoQuadrinho(l,lista);
+  }
  }
- for(const l of vis)if(!emPastas.has(l))cartaoQuadrinho(l,lista);
+ for(const l of locais)cartaoQuadrinho(l,lista);
  if(!vis.length)el('p',itens.length?'Nenhum quadrinho com esses filtros.':'A estante está vazia. Adicione seus primeiros quadrinhos.',lista);
 }
 async function carregarCatalogo(){
