@@ -169,6 +169,16 @@ button:hover,.add:hover{filter:brightness(.985);box-shadow:0 4px 12px #87536e18}
 <div id="herois" class="bar"></div>
 <h2 id="tDisp">Quadrinhos disponíveis</h2>
 <label class="add">Adicionar quadrinhos<input id="arq" type="file" accept="application/pdf,.pdf,.cbz,.cbr,application/vnd.comicbook+zip,application/vnd.comicbook-rar" multiple hidden></label>
+<div id="adminUpload" hidden style="margin:14px 0;padding:14px;border:1px solid #efd6e5;border-radius:16px;background:#fff7fb">
+ <h2 style="margin:0 0 8px">Publicar no catálogo compartilhado</h2>
+ <p>Os arquivos publicados aqui ficam disponíveis para todos os visitantes.</p>
+ <div class="bar"><input id="editoraHQ" placeholder="Editora (ex.: DC Comics)"><input id="personagemHQ" placeholder="Personagem (ex.: Batman)"></div>
+ <div class="bar"><input id="historiaHQ" placeholder="História (ex.: Piada Mortal)"><input id="volumeHQ" placeholder="Volume (ex.: Volume 1)"></div>
+ <div class="bar"><select id="categoriaHQ"><option>Super-heróis</option><option>Mangá</option><option>Graphic novel</option><option>Outros</option></select>
+ <label class="add">Selecionar arquivos<input id="arqPublico" type="file" accept=".pdf,.cbz,.cbr,application/pdf,application/vnd.comicbook+zip,application/vnd.comicbook-rar" multiple hidden></label>
+ <button id="publicarHQ" type="button">Enviar para todos</button></div>
+ <small id="statusPublicacao" role="status"></small>
+</div>
 <div class="bar">
 <details id="drive"><summary>Importar do Google Drive</summary>
 <p>1. Toque em Escolher no Drive.<br>2. No Android, abra o menu ☰ e toque em Drive. No iPhone, toque em Explorar e em Google Drive (o app precisa estar instalado e ativado em Arquivos).<br>3. Selecione os arquivos de quadrinhos disponíveis no seu Drive.</p>
@@ -265,8 +275,28 @@ const db={
  }
 };
 const assets={
- async upload(blob){const id=crypto.randomUUID();falhou(await sb.storage.from('arquivos').upload(id,blob,{contentType:blob.type}));return{id}},
+ async upload(blob){const id='perfis/'+uid+'/'+crypto.randomUUID()+'.jpg';falhou(await sb.storage.from('arquivos').upload(id,blob,{contentType:blob.type}));return{id}},
  async delete(id){falhou(await sb.storage.from('arquivos').remove([id]))}
+};
+window.gibitecaCatalog={
+ async isAdmin(){await logado;return !!admin},
+ async list(){const {data,error}=await sb.from('quadrinhos').select('*').order('editora').order('personagem').order('historia').order('volume');if(error)throw error;return data||[]},
+ async upload(file,meta){
+  await logado;if(!admin)throw new Error('Somente a administração pode publicar quadrinhos.');
+  const ext=(file.name.split('.').pop()||'').toLowerCase();if(!['pdf','cbz','cbr'].includes(ext))throw new Error('Formato não suportado.');
+  if(file.size>32*1024*1024)throw new Error('Este arquivo ultrapassa o limite atual de 32 MB do armazenamento. Precisamos aumentar esse limite antes de enviá-lo.');
+  const path='quadrinhos/'+crypto.randomUUID()+'.'+ext;
+  const {error:upError}=await sb.storage.from('arquivos').upload(path,file,{contentType:file.type||'application/octet-stream'});
+  if(upError)throw upError;
+  const {data,error}=await sb.from('quadrinhos').insert({nome:file.name.replace(/\\.(pdf|cbz|cbr)$/i,''),formato:ext,arquivo:path,...meta,created_by:uid}).select().single();
+  if(error){await sb.storage.from('arquivos').remove([path]);throw error}
+  return data;
+ },
+ async remove(item){
+  await logado;if(!admin)throw new Error('Somente a administração pode remover quadrinhos.');
+  const {error}=await sb.from('quadrinhos').delete().eq('id',item.id);if(error)throw error;
+  const {error:storageError}=await sb.storage.from('arquivos').remove([item.arquivo]);if(storageError)throw storageError;
+ }
 };
 const user={id:async()=>uid,canEdit:async()=>admin,isOwner:async()=>admin,can:async()=>true};
 window.claude={use:async n=>{await logado;return sb?{db,assets,user}[n]:null}};
@@ -334,6 +364,30 @@ function mostrar(){
  for(const l of vis)if(!emPastas.has(l))cartaoQuadrinho(l,lista);
  if(!vis.length)el('p',itens.length?'Nenhum quadrinho com esses filtros.':'A estante está vazia. Adicione seus primeiros quadrinhos.',lista);
 }
+async function carregarCatalogo(){
+ try{
+  const dados=await window.gibitecaCatalog.list();
+  itens=itens.filter(l=>!l.remoto).concat(dados.map(x=>({id:x.id,nome:x.nome,formato:x.formato,arquivo:x.arquivo,remoto:true,cat:x.categoria||'Outros',heroi:x.personagem||'',historia:x.historia||'',volume:x.volume||'',editora:x.editora||'',st:'Para ler',p:1})));
+  mostrar();
+ }catch(e){console.warn('Catálogo compartilhado indisponível:',e);aviso('Não foi possível carregar o catálogo compartilhado. '+(e.message||''));}
+}
+function configurarPublicacao(){
+ const area=$('adminUpload'),file=$('arqPublico'),botao=$('publicarHQ'),status=$('statusPublicacao');
+ window.gibitecaCatalog.isAdmin().then(ok=>{area.hidden=!ok}).catch(()=>{area.hidden=true});
+ botao.onclick=async()=>{
+  const files=[...file.files];if(!files.length){status.textContent='Selecione ao menos um arquivo.';return}
+  const meta={editora:$('editoraHQ').value.trim(),personagem:$('personagemHQ').value.trim(),historia:$('historiaHQ').value.trim(),volume:$('volumeHQ').value.trim(),categoria:$('categoriaHQ').value};
+  if(!meta.editora||!meta.personagem||!meta.historia){status.textContent='Preencha editora, personagem e história.';return}
+  botao.disabled=true;
+  try{
+   for(let i=0;i<files.length;i++){status.textContent='Enviando '+(i+1)+' de '+files.length+': '+files[i].name;await window.gibitecaCatalog.upload(files[i],meta)}
+   status.textContent='Publicação concluída! Os quadrinhos já estão no catálogo compartilhado.';
+   file.value='';await carregarCatalogo();
+  }catch(e){status.textContent='Falha no envio: '+(e.message||'erro desconhecido')}
+  finally{botao.disabled=false}
+ };
+}
+configurarPublicacao();
 function cartaoQuadrinho(l,lista){
  const li=el('li','',lista);
  capaEl(l.nome,l.capa,li,()=>abrir(l));gerarCapa(l);
@@ -694,6 +748,12 @@ function pessoas(){
   const li=el('li','',u);cartao(id,d,li);el('small',seguidores(id)+' seguidores',li);
   if(!eu)continue;
   const b=el('div','',li);b.className='bar';
+  if(l.remoto){
+   el('small',[l.editora,l.heroi,l.historia,l.volume].filter(Boolean).join(' › '),li);
+   el('button','Ler',b).onclick=()=>abrir(l);
+   if(window.gibitecaCatalog){window.gibitecaCatalog.isAdmin().then(ok=>{if(ok){const x=el('button','Remover do catálogo',b);x.onclick=async()=>{if(!confirm('Remover este quadrinho do catálogo compartilhado?'))return;try{await window.gibitecaCatalog.remove(l);itens=itens.filter(i=>i!==l);mostrar()}catch(e){aviso('Não foi possível remover: '+e.message)}}}})}
+   return;
+  }
   const alternar=(campo,on,sim,nao)=>{const x=el('button',on?sim:nao,b);x.setAttribute('aria-pressed',on);x.onclick=()=>reagir(z=>{const atual=z[campo]||[];z[campo]=on?atual.filter(y=>y!==id):[...new Set([...atual,id])]})};
   alternar('seguindo',segue.includes(id),'Seguindo','Seguir');
   alternar('amigos',amigos.includes(id),'★ Amigo','☆ Amigo');
@@ -759,7 +819,7 @@ try{
  const r=indexedDB.open('estante',1);
  r.onupgradeneeded=()=>r.result.createObjectStore('pdfs',{keyPath:'id'});
  r.onerror=semSalvar;
- r.onsuccess=()=>{db=r.result;const g=db.transaction('pdfs').objectStore('pdfs').getAll();g.onsuccess=()=>{itens=g.result;for(const l of itens)if(l.historia===undefined){etiquetar(l);gravar(l)}mostrar()}};
+ r.onsuccess=()=>{db=r.result;const g=db.transaction('pdfs').objectStore('pdfs').getAll();g.onsuccess=async()=>{itens=g.result;for(const l of itens)if(l.historia===undefined){etiquetar(l);gravar(l)}await carregarCatalogo();mostrar()}};
 }catch{semSalvar()}
 </script>
 </body>
